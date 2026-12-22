@@ -44,9 +44,20 @@ public class ExtractAllFilesTask extends AbstractExtractFileTask<ExtractAllFiles
         extractFile(zipInputStream, fileHeader, taskParameters.outputPath, null, progressMonitor, readBuff);
         verifyIfTaskIsCancelled();
       }
+
+      applyDirectoryAttributes(getZipModel().getCentralDirectory().getFileHeaders(), taskParameters.outputPath);
     } finally {
       if (splitInputStream != null) {
         splitInputStream.close();
+      }
+    }
+  }
+
+  private void applyDirectoryAttributes(List<FileHeader> fileHeaders, String outputPath) throws IOException {
+    for (int i = fileHeaders.size() - 1; i >= 0; i--) {
+      FileHeader fileHeader = fileHeaders.get(i);
+      if (!isMacMetadata(fileHeader)) {
+        applyExtractedDirectoryAttributes(fileHeader, outputPath, null);
       }
     }
   }

@@ -47,6 +47,12 @@ public class ExtractFileTask extends AbstractExtractFileTask<ExtractFileTaskPara
         String newFileName = determineNewFileName(taskParameters.newFileName, taskParameters.fileToExtract, fileHeader);
         extractFile(zipInputStream, fileHeader, taskParameters.outputPath, newFileName, progressMonitor, readBuff);
       }
+
+      for (int i = fileHeadersUnderDirectory.size() - 1; i >= 0; i--) {
+        FileHeader fileHeader = fileHeadersUnderDirectory.get(i);
+        String newFileName = determineNewFileName(taskParameters.newFileName, taskParameters.fileToExtract, fileHeader);
+        applyExtractedDirectoryAttributes(fileHeader, taskParameters.outputPath, newFileName);
+      }
     } finally {
       if (splitInputStream != null) {
         splitInputStream.close();

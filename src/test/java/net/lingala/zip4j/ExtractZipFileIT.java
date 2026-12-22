@@ -12,9 +12,12 @@ import net.lingala.zip4j.model.enums.EncryptionMethod;
 import net.lingala.zip4j.testutils.TestUtils;
 import net.lingala.zip4j.testutils.ZipFileVerifier;
 import net.lingala.zip4j.util.FileUtils;
+import net.lingala.zip4j.util.UnzipUtil;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
+import org.mockito.Answers;
+import org.mockito.MockedStatic;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -24,15 +27,20 @@ import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static net.lingala.zip4j.testutils.TestUtils.getFileNamesOfFiles;
 import static net.lingala.zip4j.testutils.TestUtils.getTestFileFromResources;
 import static net.lingala.zip4j.testutils.ZipFileVerifier.verifyZipFileByExtractingAllFiles;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mockStatic;
 
 public class ExtractZipFileIT extends AbstractIT {
 
@@ -330,6 +338,42 @@ public class ExtractZipFileIT extends AbstractIT {
 
     verifyNumberOfFilesInOutputFolder(outputFolder, 1);
     assertThat(outputFolder.listFiles()[0].getName()).isEqualTo(newFileName);
+  }
+
+  @Test
+  public void extractAllWritesFilesIntoDirectoryWithoutWritePermission() throws IOException {
+    Path extractedDirectory = outputFolder.toPath().resolve("unwritable-dir");
+    Path extractedFile = extractedDirectory.resolve("a-file");
+    boolean[] directoryAttributesApplied = {false};
+    boolean[] childPresentWhenDirectoryAttributesApplied = {false};
+
+    try (MockedStatic<UnzipUtil> unzipUtil = mockStatic(UnzipUtil.class, Answers.CALLS_REAL_METHODS)) {
+      unzipUtil.when(() -> UnzipUtil.applyFileAttributes(any(FileHeader.class), any(File.class)))
+          .thenAnswer(invocation -> {
+            FileHeader fileHeader = invocation.getArgument(0);
+            if (fileHeader.isDirectory() && "unwritable-dir/".equals(fileHeader.getFileName())) {
+              directoryAttributesApplied[0] = true;
+              childPresentWhenDirectoryAttributesApplied[0] = Files.exists(extractedFile);
+            }
+            invocation.callRealMethod();
+            return null;
+          });
+
+      try (ZipFile zipFile = new ZipFile(getTestArchiveFromResources("unwritable-dir.zip"))) {
+        zipFile.extractAll(outputFolder.getPath());
+      }
+
+      assertThat(extractedFile).exists();
+      assertThat(directoryAttributesApplied[0]).isTrue();
+      assertThat(childPresentWhenDirectoryAttributesApplied[0])
+          .as("directory attributes must be restored after nested files are written")
+          .isTrue();
+      if (supportsPosixPermissions(extractedDirectory)) {
+        assertThat(Files.getPosixFilePermissions(extractedDirectory)).isEqualTo(posixPermissionsWithoutWrite());
+      }
+    } finally {
+      restoreWritePermission(extractedDirectory);
+    }
   }
 
   @Test
@@ -916,5 +960,29 @@ public class ExtractZipFileIT extends AbstractIT {
 
     zipFile = new ZipFile(generatedZipFile, password);
     zipFile.extractAll(outputFolder.getPath());
+  }
+
+  private boolean supportsPosixPermissions(Path path) {
+    return Files.getFileAttributeView(path, java.nio.file.attribute.PosixFileAttributeView.class) != null;
+  }
+
+  private Set<PosixFilePermission> posixPermissionsWithoutWrite() {
+    return EnumSet.of(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_EXECUTE,
+        PosixFilePermission.GROUP_READ,
+        PosixFilePermission.GROUP_EXECUTE,
+        PosixFilePermission.OTHERS_READ,
+        PosixFilePermission.OTHERS_EXECUTE
+    );
+  }
+
+  private void restoreWritePermission(Path path) throws IOException {
+    if (!Files.exists(path) || !supportsPosixPermissions(path)) {
+      return;
+    }
+    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(path);
+    permissions.add(PosixFilePermission.OWNER_WRITE);
+    Files.setPosixFilePermissions(path, permissions);
   }
 }

@@ -99,7 +99,31 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
       unzipFile(zipInputStream, outputFile, progressMonitor, readBuff);
     }
 
-    if (!isSymbolicLink) {
+    // Directory permissions are restored after the remaining entries are written.
+    // Applying a mode such as 0555 immediately would make it impossible to create
+    // files and nested directories inside that directory.
+    if (!isSymbolicLink && !fileHeader.isDirectory()) {
+      UnzipUtil.applyFileAttributes(fileHeader, outputFile);
+    }
+  }
+
+  protected void applyExtractedDirectoryAttributes(FileHeader fileHeader, String outputPath, String newFileName)
+      throws IOException {
+
+    if (!fileHeader.isDirectory()) {
+      return;
+    }
+
+    if (isSymbolicLink(fileHeader)) {
+      return;
+    }
+
+    if (!outputPath.endsWith(FILE_SEPARATOR)) {
+      outputPath += FILE_SEPARATOR;
+    }
+
+    File outputFile = determineOutputFile(fileHeader, outputPath, newFileName);
+    if (outputFile.exists()) {
       UnzipUtil.applyFileAttributes(fileHeader, outputFile);
     }
   }
